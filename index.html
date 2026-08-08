@@ -1,0 +1,654 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1">
+<title>Beam — send files, no Bluetooth</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.2/peerjs.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<style>
+  :root{
+    --bg-0:#0A0F1C;
+    --bg-1:#0F1830;
+    --surface:#141F3B;
+    --surface-2:#1B2A4D;
+    --line:#2A3B63;
+    --teal:#5FE8D0;
+    --amber:#FFB454;
+    --text:#EAF0FB;
+    --muted:#8494B8;
+    --danger:#FF6B6B;
+    --font-display:'Space Grotesk', 'Sora', sans-serif;
+    --font-body:'Inter', -apple-system, sans-serif;
+    --font-mono:'JetBrains Mono', 'SF Mono', monospace;
+  }
+  @font-face{ font-family:'Space Grotesk'; src:local('Space Grotesk'); }
+  @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;700&display=swap');
+
+  *{box-sizing:border-box; margin:0; padding:0; -webkit-tap-highlight-color:transparent;}
+  html{ -webkit-text-size-adjust:100%; text-size-adjust:100%; }
+  html,body{ height:100%; overflow-x:hidden; width:100%; }
+  body{
+    font-family:var(--font-body);
+    background:
+      radial-gradient(1100px 600px at 15% -10%, rgba(95,232,208,0.10), transparent 60%),
+      radial-gradient(900px 500px at 100% 10%, rgba(255,180,84,0.08), transparent 55%),
+      linear-gradient(180deg, var(--bg-0), var(--bg-1));
+    color:var(--text);
+    min-height:100%;
+    padding:clamp(18px,5vw,32px) clamp(14px,4vw,20px) 60px;
+    padding-left:max(14px, env(safe-area-inset-left));
+    padding-right:max(14px, env(safe-area-inset-right));
+    padding-top:max(18px, env(safe-area-inset-top));
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap{ max-width:640px; margin:0 auto; width:100%; }
+  img, svg{ max-width:100%; }
+
+  /* ---------- Header ---------- */
+  header{ margin-bottom:28px; }
+  .eyebrow{
+    font-family:var(--font-mono);
+    font-size:11px;
+    letter-spacing:0.18em;
+    text-transform:uppercase;
+    color:var(--teal);
+    display:flex; align-items:center; gap:8px;
+    margin-bottom:10px;
+  }
+  .eyebrow .dot{
+    width:6px; height:6px; border-radius:50%; background:var(--teal);
+    box-shadow:0 0 0 0 rgba(95,232,208,0.6);
+    animation:ping 2s ease-out infinite;
+  }
+  @keyframes ping{
+    0%{ box-shadow:0 0 0 0 rgba(95,232,208,0.55); }
+    70%{ box-shadow:0 0 0 8px rgba(95,232,208,0); }
+    100%{ box-shadow:0 0 0 0 rgba(95,232,208,0); }
+  }
+  h1{
+    font-family:var(--font-display);
+    font-weight:700;
+    font-size:clamp(30px,6vw,42px);
+    letter-spacing:-0.02em;
+    line-height:1.05;
+  }
+  h1 span{ color:var(--amber); }
+  .sub{ color:var(--muted); margin-top:8px; font-size:15px; max-width:46ch; }
+
+  /* ---------- Signature: the beam ---------- */
+  .beam-card{
+    background:linear-gradient(180deg, var(--surface), var(--surface-2));
+    border:1px solid var(--line);
+    border-radius:18px;
+    padding:clamp(18px,4vw,26px) clamp(14px,4vw,22px);
+    margin:24px 0;
+    position:relative;
+    overflow:hidden;
+  }
+  .beam-row{
+    display:flex; align-items:center; justify-content:space-between;
+    gap:clamp(6px,2vw,14px); position:relative; z-index:1;
+  }
+  .device{
+    display:flex; flex-direction:column; align-items:center; gap:8px;
+    font-family:var(--font-mono); font-size:10.5px; color:var(--muted);
+    letter-spacing:0.05em; text-transform:uppercase; flex-shrink:0;
+    transition:color 0.2s ease;
+  }
+  .device svg{ width:30px; height:30px; transition:color 0.2s ease; }
+  .device.active{ color:var(--teal); }
+  .device.active svg{ color:var(--teal); }
+  .beam-track{
+    flex:1; height:2px; margin:0 6px 22px; min-width:36px;
+    background:linear-gradient(90deg, transparent, var(--line) 15%, var(--line) 85%, transparent);
+    position:relative;
+  }
+  .beam-track .packet{
+    position:absolute; top:-3px; width:8px; height:8px; border-radius:50%;
+    background:var(--teal); opacity:0;
+    box-shadow:0 0 8px 2px rgba(95,232,208,0.6);
+  }
+  .beam-track.live .packet{ animation:travel 1.4s linear infinite; }
+  .beam-track.live{ background:linear-gradient(90deg, transparent, var(--teal) 15%, var(--teal) 85%, transparent); }
+  @keyframes travel{
+    0%{ left:0%; opacity:0; }
+    10%{ opacity:1; }
+    90%{ opacity:1; }
+    100%{ left:100%; opacity:0; }
+  }
+  .beam-track .packet:nth-child(2){ animation-delay:0.45s; }
+  .beam-track .packet:nth-child(3){ animation-delay:0.9s; }
+
+  .status-line{
+    display:flex; align-items:center; justify-content:center; gap:8px;
+    font-family:var(--font-mono); font-size:12.5px; color:var(--muted);
+    margin-top:2px;
+  }
+  .status-line .indicator{ width:7px; height:7px; border-radius:50%; background:var(--muted); flex-shrink:0; }
+  .status-line.connecting .indicator{ background:var(--amber); animation:pulse 1s ease-in-out infinite; }
+  .status-line.connected .indicator{ background:var(--teal); }
+  .status-line.connected{ color:var(--teal); }
+  .status-line.error .indicator{ background:var(--danger); }
+  .status-line.error{ color:var(--danger); }
+  @keyframes pulse{ 0%,100%{opacity:1;} 50%{opacity:0.3;} }
+
+  /* ---------- Pairing panel ---------- */
+  .pair-grid{
+    display:grid; grid-template-columns:1fr auto; gap:20px; align-items:center;
+    margin-top:22px; padding-top:22px; border-top:1px dashed var(--line);
+  }
+  .code-block{ min-width:0; }
+  .code-block .label{
+    font-family:var(--font-mono); font-size:10.5px; letter-spacing:0.14em;
+    text-transform:uppercase; color:var(--muted); margin-bottom:6px;
+  }
+  .code-block .code{
+    font-family:var(--font-mono); font-weight:700; font-size:clamp(24px,7vw,34px);
+    letter-spacing:0.06em; color:var(--text);
+    word-break:break-all;
+  }
+  .code-block .hint{ font-size:12.5px; color:var(--muted); margin-top:8px; }
+  #qrcode{
+    background:#fff; padding:8px; border-radius:10px; line-height:0;
+    flex-shrink:0; width:108px; height:108px;
+  }
+  #qrcode img{ display:block; border-radius:4px; width:100% !important; height:100% !important; }
+
+  .connect-form{ display:flex; gap:8px; margin-top:16px; flex-wrap:wrap; }
+  .connect-form input{
+    flex:1 1 160px; background:var(--bg-0); border:1px solid var(--line); border-radius:10px;
+    padding:12px 14px; color:var(--text); font-family:var(--font-mono); font-size:16px;
+    letter-spacing:0.06em; outline:none; min-width:0;
+  }
+  .connect-form input:focus{ border-color:var(--teal); }
+  .connect-form input::placeholder{ color:var(--muted); }
+  .btn{
+    font-family:var(--font-body); font-weight:600; font-size:14px;
+    border:none; border-radius:10px; padding:12px 18px; cursor:pointer;
+    background:var(--teal); color:#04231D; transition:transform 0.12s ease, opacity 0.12s ease;
+    white-space:nowrap; touch-action:manipulation; flex-shrink:0;
+  }
+  .btn:hover{ transform:translateY(-1px); }
+  .btn:active{ transform:translateY(0); }
+  .btn:disabled{ opacity:0.4; cursor:not-allowed; transform:none; }
+  .btn.ghost{ background:transparent; border:1px solid var(--line); color:var(--text); }
+  @media (max-width:420px){
+    .connect-form input{ flex-basis:100%; }
+    .connect-form .btn{ flex:1; }
+  }
+
+  /* ---------- Transfer panel ---------- */
+  .panel{
+    background:var(--surface); border:1px solid var(--line); border-radius:18px;
+    padding:clamp(16px,4vw,22px); margin-top:18px; display:none;
+  }
+  .panel.show{ display:block; }
+  .panel h2{
+    font-family:var(--font-display); font-size:16px; font-weight:600; margin-bottom:4px;
+  }
+  .panel .desc{ color:var(--muted); font-size:13px; margin-bottom:16px; }
+
+  .dropzone{
+    border:1.5px dashed var(--line); border-radius:14px; padding:30px 16px;
+    min-height:44px;
+    text-align:center; cursor:pointer; transition:border-color 0.15s, background 0.15s;
+    touch-action:manipulation;
+  }
+  .dropzone:hover, .dropzone.drag{ border-color:var(--teal); background:rgba(95,232,208,0.05); }
+  .dropzone:active{ border-color:var(--teal); }
+  .dropzone svg{ width:28px; height:28px; color:var(--muted); margin-bottom:10px; }
+  .dropzone .main{ font-size:14px; font-weight:500; }
+  .dropzone .small{ font-size:12px; color:var(--muted); margin-top:4px; }
+  input[type=file]{ display:none; }
+
+  .xfer-item{
+    display:flex; align-items:center; gap:10px; padding:14px 0;
+    border-bottom:1px solid var(--line); flex-wrap:wrap;
+  }
+  .xfer-item:last-child{ border-bottom:none; }
+  .xfer-icon{
+    width:36px; height:36px; border-radius:9px; background:var(--surface-2);
+    display:flex; align-items:center; justify-content:center; flex-shrink:0; color:var(--teal);
+  }
+  .xfer-icon svg{ width:18px; height:18px; }
+  .xfer-meta{ flex:1 1 auto; min-width:0; }
+  .xfer-name{ font-size:13.5px; font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .xfer-sub{ font-size:11.5px; color:var(--muted); margin-top:2px; font-family:var(--font-mono); }
+  .xfer-bar{ height:4px; border-radius:2px; background:var(--bg-0); margin-top:8px; overflow:hidden; }
+  .xfer-bar-fill{ height:100%; background:var(--teal); width:0%; transition:width 0.15s ease; }
+  .xfer-action{ flex-shrink:0; margin-left:auto; }
+  .xfer-action a{
+    font-family:var(--font-mono); font-size:12px; color:var(--amber); text-decoration:none;
+    border:1px solid var(--amber); border-radius:8px; padding:6px 10px; white-space:nowrap;
+    display:inline-block; touch-action:manipulation;
+  }
+  .xfer-action a:hover{ background:rgba(255,180,84,0.1); }
+
+  .banner{
+    display:none; align-items:flex-start; gap:10px; background:rgba(255,107,107,0.08);
+    border:1px solid rgba(255,107,107,0.35); color:var(--danger); border-radius:12px;
+    padding:12px 14px; font-size:13px; margin-bottom:20px; line-height:1.4;
+  }
+  .banner.show{ display:flex; }
+
+  footer{ text-align:center; color:var(--muted); font-size:12px; margin-top:34px; font-family:var(--font-mono); }
+  footer a{ color:var(--teal); }
+
+  @media (max-width:560px){
+    .pair-grid{ grid-template-columns:1fr; gap:16px; }
+    #qrcode{ justify-self:start; margin-top:4px; }
+  }
+  @media (max-width:380px){
+    .beam-track{ margin-left:2px; margin-right:2px; }
+    .device{ font-size:9.5px; }
+    .device svg{ width:26px; height:26px; }
+  }
+
+  @media (prefers-reduced-motion: reduce){
+    *{ animation:none !important; transition:none !important; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <div class="eyebrow"><span class="dot"></span> Peer-to-peer · no bluetooth · no upload</div>
+    <h1>Beam a file<br><span>straight to the other device.</span></h1>
+    <p class="sub">Open this page on your laptop and phone at the same time. Scan the code, and files move directly between the two browsers over your Wi-Fi — nothing is stored on a server.</p>
+  </header>
+
+  <div class="banner" id="errorBanner"></div>
+
+  <div class="beam-card">
+    <div class="beam-row">
+      <div class="device" id="deviceLocal">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="4" width="20" height="13" rx="1.5"/><path d="M6 20h12"/><path d="M9 17v3M15 17v3"/></svg>
+        This device
+      </div>
+      <div class="beam-track" id="beamTrack">
+        <span class="packet"></span><span class="packet"></span><span class="packet"></span>
+      </div>
+      <div class="device" id="deviceRemote">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg>
+        Other device
+      </div>
+    </div>
+    <div class="status-line" id="statusLine">
+      <span class="indicator"></span><span id="statusText">Starting up…</span>
+    </div>
+
+    <div class="pair-grid">
+      <div class="code-block">
+        <div class="label">Your pairing code</div>
+        <div class="code" id="myCode">— — — —</div>
+        <div class="hint">On the other device, scan the QR code, or type this code in and tap Connect.</div>
+        <div class="connect-form">
+          <input id="peerInput" type="text" placeholder="Enter code from other device" autocomplete="off" autocapitalize="off">
+          <button class="btn" id="connectBtn">Connect</button>
+        </div>
+      </div>
+      <div id="qrcode"></div>
+    </div>
+  </div>
+
+  <div class="panel" id="sendPanel">
+    <h2>Send a file</h2>
+    <div class="desc">Pick or drop a file — it streams directly to the connected device.</div>
+    <div class="dropzone" id="dropzone">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 16V4M12 4l-4 4M12 4l4 4"/><path d="M4 16v3a2 2 0 002 2h12a2 2 0 002-2v-3"/></svg>
+      <div class="main">Tap to choose a file, or drag it here</div>
+      <div class="small">Any file type, sent in one go</div>
+    </div>
+    <input type="file" id="fileInput">
+    <div id="sendList"></div>
+  </div>
+
+  <div class="panel" id="receivePanel">
+    <h2>Received files</h2>
+    <div class="desc">Files sent to this device will appear here as they arrive.</div>
+    <div id="receiveList"></div>
+  </div>
+
+  <footer>Files never touch a server — only a pairing handshake does. Keep this tab open while sending.</footer>
+</div>
+
+<script>
+(function(){
+  const statusLine = document.getElementById('statusLine');
+  const statusText = document.getElementById('statusText');
+  const myCodeEl = document.getElementById('myCode');
+  const beamTrack = document.getElementById('beamTrack');
+  const deviceRemote = document.getElementById('deviceRemote');
+  const peerInput = document.getElementById('peerInput');
+  const connectBtn = document.getElementById('connectBtn');
+  const sendPanel = document.getElementById('sendPanel');
+  const receivePanel = document.getElementById('receivePanel');
+  const dropzone = document.getElementById('dropzone');
+  const fileInput = document.getElementById('fileInput');
+  const sendList = document.getElementById('sendList');
+  const receiveList = document.getElementById('receiveList');
+
+  const errorBanner = document.getElementById('errorBanner');
+  const deviceLocal = document.getElementById('deviceLocal');
+
+  // Chunk size and buffered-amount thresholds tuned for mobile browsers,
+  // which can be slower to drain the WebRTC data channel than desktop.
+  const CHUNK_SIZE = 16 * 1024;
+  const BUFFER_HIGH_WATER = 4 * 1024 * 1024; // pause sending above this
+  const BUFFER_LOW_WATER = 1 * 1024 * 1024;  // resume sending below this
+
+  let peer = null;
+  let conn = null;
+  let myId = null;
+  let connecting = false;
+
+  function showFatalError(msg){
+    errorBanner.textContent = msg;
+    errorBanner.classList.add('show');
+    setStatus('error', 'Could not start');
+  }
+
+  function setStatus(mode, text){
+    statusLine.className = 'status-line ' + mode;
+    statusText.textContent = text;
+    beamTrack.classList.toggle('live', mode === 'connected');
+    deviceRemote.classList.toggle('active', mode === 'connected');
+    deviceLocal.classList.toggle('active', mode === 'connected' || mode === 'connecting');
+  }
+
+  function shortId(){
+    // 4-char human-friendly code, base36
+    return Math.random().toString(36).slice(2, 6).toUpperCase();
+  }
+
+  function initPeer(){
+    if (typeof Peer === 'undefined' || typeof QRCode === 'undefined') {
+      showFatalError('Could not load required scripts. Check your internet connection and reload the page.');
+      return;
+    }
+    setStatus('connecting', 'Opening a channel…');
+    const id = 'beam-' + shortId();
+    peer = new Peer(id, {
+      config: { iceServers: [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:global.stun.twilio.com:3478' }
+      ]}
+    });
+
+    peer.on('open', (id) => {
+      myId = id;
+      const displayCode = id.replace('beam-', '');
+      myCodeEl.textContent = displayCode;
+      setStatus('connecting', 'Waiting for the other device…');
+      renderQR(id);
+    });
+
+    peer.on('connection', (c) => {
+      if (conn) { c.close(); return; } // already paired with someone
+      connecting = false;
+      bindConnection(c);
+    });
+
+    peer.on('error', (err) => {
+      console.error(err);
+      connecting = false;
+      connectBtn.disabled = false;
+      if (err.type === 'peer-unavailable') {
+        setStatus('error', 'That code was not found. Check it and try again.');
+      } else if (err.type === 'browser-incompatible') {
+        showFatalError('This browser does not support the WebRTC features needed for Beam. Try a recent Chrome, Safari, Firefox, or Edge.');
+      } else {
+        setStatus('error', 'Connection error: ' + err.type);
+      }
+    });
+
+    peer.on('disconnected', () => {
+      if (conn) return; // already mid-transfer, ignore signaling hiccup
+      setStatus('error', 'Lost connection to signaling. Reconnecting…');
+      peer.reconnect();
+    });
+  }
+
+  function renderQR(id){
+    const url = new URL(location.href);
+    url.searchParams.set('connect', id);
+    document.getElementById('qrcode').innerHTML = '';
+    new QRCode(document.getElementById('qrcode'), {
+      text: url.toString(),
+      width: 108,
+      height: 108,
+      colorDark: '#0A0F1C',
+      colorLight: '#ffffff',
+      correctLevel: QRCode.CorrectLevel.M
+    });
+  }
+
+  function bindConnection(c){
+    conn = c;
+    conn.on('open', () => {
+      connecting = false;
+      setStatus('connected', 'Connected — ready to send');
+      sendPanel.classList.add('show');
+      receivePanel.classList.add('show');
+      connectBtn.disabled = true;
+      peerInput.disabled = true;
+      // Scroll the transfer panels into view on small screens once paired.
+      if (window.innerWidth < 560) {
+        sendPanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    });
+    conn.on('data', handleIncoming);
+    conn.on('close', () => {
+      setStatus('error', 'The other device disconnected.');
+      conn = null;
+      connecting = false;
+      connectBtn.disabled = false;
+      peerInput.disabled = false;
+    });
+    conn.on('error', (err) => {
+      console.error(err);
+      connecting = false;
+      setStatus('error', 'Transfer connection error.');
+    });
+  }
+
+  function attemptConnect(targetId, onFail){
+    if (connecting || (conn && conn.open)) return;
+    connecting = true;
+    connectBtn.disabled = true;
+    const c = peer.connect(targetId, { reliable: true });
+    const timeout = setTimeout(() => {
+      if (connecting) {
+        connecting = false;
+        connectBtn.disabled = false;
+        setStatus('error', 'Connection timed out. Check the code and try again.');
+      }
+    }, 15000);
+    c.on('open', () => { clearTimeout(timeout); bindConnection(c); });
+    c.on('error', (err) => {
+      clearTimeout(timeout);
+      console.error(err);
+      connecting = false;
+      connectBtn.disabled = false;
+      if (onFail) onFail(err);
+    });
+  }
+
+  connectBtn.addEventListener('click', () => {
+    if (!peer || !peer.open) { setStatus('error', 'Still starting up — try again in a second.'); return; }
+    const raw = peerInput.value.trim().toUpperCase();
+    if (!raw) return;
+    const targetId = raw.startsWith('BEAM-') ? raw.toLowerCase() : 'beam-' + raw.toLowerCase();
+    setStatus('connecting', 'Connecting…');
+    attemptConnect(targetId, () => setStatus('error', 'Could not connect. Check the code.'));
+  });
+
+  peerInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') connectBtn.click();
+  });
+
+  // Auto-connect if URL has ?connect=ID (from QR scan)
+  window.addEventListener('load', () => {
+    initPeer();
+    if (typeof Peer === 'undefined') return;
+    const params = new URLSearchParams(location.search);
+    const target = params.get('connect');
+    if (target) {
+      let attempts = 0;
+      const tryConnect = () => {
+        attempts++;
+        if (!peer || !peer.open) {
+          if (attempts > 40) { setStatus('error', 'Could not start up. Reload and try again.'); return; }
+          setTimeout(tryConnect, 300);
+          return;
+        }
+        setStatus('connecting', 'Connecting to paired device…');
+        attemptConnect(target, () => setStatus('error', 'Could not auto-connect. Enter the code manually.'));
+      };
+      tryConnect();
+    }
+  });
+
+  // ---------- Sending ----------
+  dropzone.addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', () => {
+    if (fileInput.files.length) sendFile(fileInput.files[0]);
+    fileInput.value = '';
+  });
+  ['dragover','dragenter'].forEach(ev => dropzone.addEventListener(ev, (e) => {
+    e.preventDefault(); dropzone.classList.add('drag');
+  }));
+  ['dragleave','drop'].forEach(ev => dropzone.addEventListener(ev, (e) => {
+    e.preventDefault(); dropzone.classList.remove('drag');
+  }));
+  dropzone.addEventListener('drop', (e) => {
+    if (e.dataTransfer.files.length) sendFile(e.dataTransfer.files[0]);
+  });
+
+  function fmtBytes(n){
+    if (n < 1024) return n + ' B';
+    if (n < 1024*1024) return (n/1024).toFixed(1) + ' KB';
+    return (n/(1024*1024)).toFixed(1) + ' MB';
+  }
+
+  function fileIconSVG(){
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6"/></svg>';
+  }
+
+  function sendFile(file){
+    if (!conn || !conn.open) { setStatus('error', 'Not connected yet.'); return; }
+
+    const itemId = 'send-' + Date.now();
+    const row = document.createElement('div');
+    row.className = 'xfer-item';
+    row.innerHTML = `
+      <div class="xfer-icon">${fileIconSVG()}</div>
+      <div class="xfer-meta">
+        <div class="xfer-name">${file.name}</div>
+        <div class="xfer-sub">${fmtBytes(file.size)} · sending…</div>
+        <div class="xfer-bar"><div class="xfer-bar-fill" id="${itemId}-fill"></div></div>
+      </div>`;
+    sendList.appendChild(row);
+    const fill = row.querySelector('.xfer-bar-fill');
+    const sub = row.querySelector('.xfer-sub');
+
+    conn.send({ type: 'meta', name: file.name, size: file.size, mime: file.type, xferId: itemId });
+
+    const reader = new FileReader();
+    let offset = 0;
+    let cancelled = false;
+
+    conn.once && conn.once('close', () => { cancelled = true; });
+    conn.on('close', () => { cancelled = true; });
+
+    function bufferedAmount(){
+      const dc = conn.dataChannel;
+      return dc ? dc.bufferedAmount : 0;
+    }
+
+    function readSlice(o){
+      if (cancelled) return;
+      // Flow control: if the channel's send buffer is backed up (common on
+      // slower mobile radios/CPUs), wait for it to drain before reading more.
+      if (bufferedAmount() > BUFFER_HIGH_WATER) {
+        setTimeout(() => readSlice(o), 60);
+        return;
+      }
+      const slice = file.slice(o, o + CHUNK_SIZE);
+      reader.readAsArrayBuffer(slice);
+    }
+
+    reader.onload = (e) => {
+      if (cancelled || !conn || !conn.open) { sub.textContent = 'Cancelled — connection lost'; return; }
+      try {
+        conn.send({ type: 'chunk', xferId: itemId, data: e.target.result });
+      } catch (err) {
+        console.error(err);
+        sub.textContent = 'Send failed';
+        return;
+      }
+      offset += e.target.result.byteLength;
+      const pct = Math.min(100, Math.round((offset / file.size) * 100));
+      fill.style.width = pct + '%';
+      sub.textContent = fmtBytes(file.size) + ' · ' + pct + '%';
+      if (offset < file.size) {
+        readSlice(offset);
+      } else {
+        conn.send({ type: 'done', xferId: itemId });
+        sub.textContent = fmtBytes(file.size) + ' · sent';
+      }
+    };
+    reader.onerror = () => { sub.textContent = 'Failed to read file'; };
+    readSlice(0);
+  }
+
+  // ---------- Receiving ----------
+  const incoming = {}; // xferId -> { name, size, mime, chunks: [] }
+
+  function handleIncoming(msg){
+    if (msg.type === 'meta') {
+      incoming[msg.xferId] = { name: msg.name, size: msg.size, mime: msg.mime, chunks: [], received: 0 };
+      const row = document.createElement('div');
+      row.className = 'xfer-item';
+      row.id = msg.xferId;
+      row.innerHTML = `
+        <div class="xfer-icon">${fileIconSVG()}</div>
+        <div class="xfer-meta">
+          <div class="xfer-name">${msg.name}</div>
+          <div class="xfer-sub">${fmtBytes(msg.size)} · receiving…</div>
+          <div class="xfer-bar"><div class="xfer-bar-fill" id="${msg.xferId}-fill"></div></div>
+        </div>
+        <div class="xfer-action" id="${msg.xferId}-action"></div>`;
+      receiveList.appendChild(row);
+    } else if (msg.type === 'chunk') {
+      const item = incoming[msg.xferId];
+      if (!item) return;
+      item.chunks.push(msg.data);
+      item.received += msg.data.byteLength;
+      const pct = Math.min(100, Math.round((item.received / item.size) * 100));
+      const fill = document.getElementById(msg.xferId + '-fill');
+      if (fill) fill.style.width = pct + '%';
+      const row = document.getElementById(msg.xferId);
+      if (row) row.querySelector('.xfer-sub').textContent = fmtBytes(item.size) + ' · ' + pct + '%';
+    } else if (msg.type === 'done') {
+      const item = incoming[msg.xferId];
+      if (!item) return;
+      const blob = new Blob(item.chunks, { type: item.mime || 'application/octet-stream' });
+      const url = URL.createObjectURL(blob);
+      const row = document.getElementById(msg.xferId);
+      if (row) {
+        row.querySelector('.xfer-sub').textContent = fmtBytes(item.size) + ' · received';
+        const action = document.getElementById(msg.xferId + '-action');
+        // target="_blank" is a fallback for browsers (older iOS Safari) that
+        // ignore the download attribute on blob: URLs.
+        action.innerHTML = `<a href="${url}" download="${item.name}" target="_blank" rel="noopener">Download</a>`;
+      }
+      delete incoming[msg.xferId];
+    }
+  }
+})();
+</script>
+</body>
+</html>
